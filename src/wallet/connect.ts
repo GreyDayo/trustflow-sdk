@@ -279,3 +279,63 @@ async function openWalletConnection(
 export async function disconnectWallet(): Promise<void> {
   stopAccountWatcher();
 }
+
+/** Options for {@link disconnectAll}. */
+export interface DisconnectAllOptions {
+  /**
+   * Called once for every wallet that is disconnected, with the wallet's
+   * public key. Mirrors the per-wallet `disconnected` event that
+   * `disconnect()` would fire for a single wallet, so listeners registered
+   * for the normal per-wallet flow are not silently skipped during a bulk
+   * disconnect (#1007).
+   */
+  onDisconnected?: (publicKey: string) => void;
+  /**
+   * Called once after every wallet in the session has been disconnected.
+   * Receives the list of public keys that were disconnected.
+   */
+  onAllDisconnected?: (publicKeys: string[]) => void;
+}
+
+/**
+ * Disconnects every wallet in a multi-wallet session and emits the standard
+ * per-wallet `disconnected` callback for each one before emitting the
+ * aggregate `allDisconnected` callback (#1007).
+ *
+ * This ensures listeners registered for the normal per-wallet disconnect
+ * event still fire during a bulk disconnect, so callers can react to each
+ * individual state change rather than only the aggregate.
+ *
+ * @param connections - The wallet connections to disconnect (public keys)
+ * @param options - `onDisconnected` per-wallet callback; `onAllDisconnected`
+ *   aggregate callback fired after all wallets have been disconnected
+ *
+ * @example
+ * ```typescript
+ * await disconnectAll(
+ *   [{ publicKey: 'GABC...', type: 'freighter', network: 'TESTNET' }],
+ *   {
+ *     onDisconnected: (pk) => console.log('disconnected:', pk),
+ *     onAllDisconnected: (pks) => console.log('all disconnected', pks),
+ *   },
+ * );
+ * ```
+ */
+export async function disconnectAll(
+  connections: Array<{ publicKey: string }>,
+  options: DisconnectAllOptions = {},
+): Promise<void> {
+  const disconnected: string[] = [];
+
+  for (const connection of connections) {
+    // Clear the SDK's local state (account-change listener etc.) for each wallet.
+    await disconnectWallet();
+    disconnected.push(connection.publicKey);
+    // Fire the standard per-wallet event so listeners registered for the
+    // normal single-wallet disconnect path are not silently skipped (#1007).
+    options.onDisconnected?.(connection.publicKey);
+  }
+
+  // Fire the aggregate event once all wallets have been disconnected.
+  options.onAllDisconnected?.(disconnected);
+}

@@ -824,4 +824,51 @@ export class TrustFlowEscrowClient {
         return true;
       });
   }
+
+  /**
+   * Returns an async iterator that pages through all escrows matching `params`,
+   * yielding one {@link EscrowState} at a time.
+   *
+   * The iterator reads the `hasMore` flag already present in each page's
+   * response and stops as soon as it is `false`, without making a redundant
+   * extra request to discover that there are no more pages (#911).
+   *
+   * @param params - Optional filter and pagination parameters (same as {@link getGigs})
+   * @param options - Per-call transport overrides (same as {@link getGigs})
+   *
+   * @throws {Error} When a page request fails; the error message comes from the
+   *   failed `getGigs` call.
+   *
+   * @example
+   * ```typescript
+   * for await (const escrow of client.listEscrows({ status: 'active' })) {
+   *   console.log(escrow.id);
+   * }
+   * ```
+   */
+  async *listEscrows(
+    params: GetGigsParams = {},
+    options: GetGigsOptions = {},
+  ): AsyncGenerator<EscrowState> {
+    let cursor: string | undefined = params.cursor;
+
+    while (true) {
+      const result = await this.getGigs({ ...params, cursor }, options);
+      if (!result.ok) {
+        throw new Error(result.error);
+      }
+
+      for (const escrow of result.data.data) {
+        yield escrow;
+      }
+
+      // Stop as soon as the page tells us there is nothing more — no extra
+      // round-trip needed to discover an empty next page (#911).
+      if (!result.data.hasMore || !result.data.nextCursor) {
+        break;
+      }
+
+      cursor = result.data.nextCursor;
+    }
+  }
 }
